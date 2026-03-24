@@ -7,11 +7,13 @@ const swaggerUi = require("swagger-ui-express");
 
 const app = express();
 const port = 3000;
+
 const passwordRounds = 10;
-const jwtSecret = "access_secret";
+const accessSecret = "access_secret";
 const refreshSecret = "refresh_secret";
 const accessExpiresIn = "15m";
 const refreshExpiresIn = "7d";
+const allowedRoles = ["user", "seller", "admin"];
 
 const users = [];
 const products = [];
@@ -21,9 +23,7 @@ app.use(express.json());
 
 app.use((req, res, next) => {
   res.on("finish", () => {
-    console.log(
-      `[${new Date().toISOString()}] ${req.method} ${req.path} ${res.statusCode}`
-    );
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.path} ${res.statusCode}`);
   });
   next();
 });
@@ -43,11 +43,17 @@ function sanitizeUser(user) {
     email: user.email,
     first_name: user.first_name,
     last_name: user.last_name,
+    role: user.role,
+    blocked: user.blocked,
   };
 }
 
 function findUserByEmail(email) {
   return users.find((user) => user.email.toLowerCase() === email.toLowerCase());
+}
+
+function findUserById(id) {
+  return users.find((user) => user.id === id);
 }
 
 function findProductById(id) {
@@ -67,11 +73,10 @@ function generateAccessToken(user) {
     {
       sub: user.id,
       email: user.email,
+      role: user.role,
     },
-    jwtSecret,
-    {
-      expiresIn: accessExpiresIn,
-    }
+    accessSecret,
+    { expiresIn: accessExpiresIn }
   );
 }
 
@@ -80,12 +85,11 @@ function generateRefreshToken(user) {
     {
       sub: user.id,
       email: user.email,
+      role: user.role,
       jti: nanoid(),
     },
     refreshSecret,
-    {
-      expiresIn: refreshExpiresIn,
-    }
+    { expiresIn: refreshExpiresIn }
   );
 }
 
@@ -98,30 +102,71 @@ function authMiddleware(req, res, next) {
   }
 
   try {
-    req.user = jwt.verify(token, jwtSecret);
+    const payload = jwt.verify(token, accessSecret);
+    const user = findUserById(payload.sub);
+
+    if (!user || user.blocked) {
+      return res.status(401).json({ error: "user is blocked or not found" });
+    }
+
+    req.user = {
+      ...payload,
+      role: user.role,
+    };
     next();
   } catch (error) {
     return res.status(401).json({ error: "invalid or expired token" });
   }
 }
 
-function validateUserPayload(body) {
-  const { email, first_name, last_name, password } = body;
+function roleMiddleware(roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ error: "forbidden" });
+    }
+    next();
+  };
+}
+
+function validateRegisterPayload(body) {
+  const { email, first_name, last_name, password, role } = body;
 
   if (!isNonEmptyString(email)) {
     return "email is required";
   }
-
   if (!isNonEmptyString(first_name)) {
     return "first_name is required";
   }
-
   if (!isNonEmptyString(last_name)) {
     return "last_name is required";
   }
-
   if (!isNonEmptyString(password)) {
     return "password is required";
+  }
+  if (role !== undefined && !allowedRoles.includes(role)) {
+    return `role must be one of: ${allowedRoles.join(", ")}`;
+  }
+
+  return null;
+}
+
+function validateUserUpdatePayload(body) {
+  const { email, first_name, last_name, role, blocked } = body;
+
+  if (!isNonEmptyString(email)) {
+    return "email is required";
+  }
+  if (!isNonEmptyString(first_name)) {
+    return "first_name is required";
+  }
+  if (!isNonEmptyString(last_name)) {
+    return "last_name is required";
+  }
+  if (!allowedRoles.includes(role)) {
+    return `role must be one of: ${allowedRoles.join(", ")}`;
+  }
+  if (typeof blocked !== "boolean") {
+    return "blocked must be boolean";
   }
 
   return null;
@@ -133,15 +178,12 @@ function validateProductPayload(body) {
   if (!isNonEmptyString(title)) {
     return "title is required";
   }
-
   if (!isNonEmptyString(category)) {
     return "category is required";
   }
-
   if (!isNonEmptyString(description)) {
     return "description is required";
   }
-
   if (parsePrice(price) === null) {
     return "price must be a non-negative number";
   }
@@ -153,71 +195,11 @@ const swaggerSpec = swaggerJsdoc({
   definition: {
     openapi: "3.0.0",
     info: {
-      title: "Practice 7 API",
+      title: "Practice API",
       version: "1.0.0",
-      description: "API for user registration, login and products CRUD",
+      description: "Auth, JWT, refresh tokens, RBAC and products/users management",
     },
-    servers: [
-      {
-        url: `http://localhost:${port}`,
-      },
-    ],
-    components: {
-      schemas: {
-        RegisterRequest: {
-          type: "object",
-          required: ["email", "first_name", "last_name", "password"],
-          properties: {
-            email: { type: "string", example: "ivan@example.com" },
-            first_name: { type: "string", example: "Ivan" },
-            last_name: { type: "string", example: "Ivanov" },
-            password: { type: "string", example: "qwerty123" },
-          },
-        },
-        LoginRequest: {
-          type: "object",
-          required: ["email", "password"],
-          properties: {
-            email: { type: "string", example: "ivan@example.com" },
-            password: { type: "string", example: "qwerty123" },
-          },
-        },
-        TokenResponse: {
-          type: "object",
-          properties: {
-            accessToken: { type: "string" },
-          },
-        },
-        TokenPairResponse: {
-          type: "object",
-          properties: {
-            accessToken: { type: "string" },
-            refreshToken: { type: "string" },
-          },
-        },
-        ProductRequest: {
-          type: "object",
-          required: ["title", "category", "description", "price"],
-          properties: {
-            title: { type: "string", example: "Laptop" },
-            category: { type: "string", example: "electronics" },
-            description: { type: "string", example: "15-inch notebook" },
-            price: { type: "number", example: 74999 },
-          },
-        },
-        Product: {
-          allOf: [
-            { $ref: "#/components/schemas/ProductRequest" },
-            {
-              type: "object",
-              properties: {
-                id: { type: "string", example: "V1StGXR8_Z5jdHi6B-myT" },
-              },
-            },
-          ],
-        },
-      },
-    },
+    servers: [{ url: `http://localhost:${port}` }],
   },
   apis: ["./server.js"],
 });
@@ -229,29 +211,17 @@ app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
  * /api/auth/register:
  *   post:
  *     summary: Register a new user
- *     tags: [Auth]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/RegisterRequest'
- *     responses:
- *       201:
- *         description: User created
- *       400:
- *         description: Invalid payload or duplicate email
  */
 app.post("/api/auth/register", async (req, res) => {
-  const validationError = validateUserPayload(req.body);
+  const validationError = validateRegisterPayload(req.body);
   if (validationError) {
     return res.status(400).json({ error: validationError });
   }
 
-  const { email, first_name, last_name, password } = req.body;
+  const { email, first_name, last_name, password, role } = req.body;
 
   if (findUserByEmail(email)) {
-    return res.status(400).json({ error: "user with this email already exists" });
+    return res.status(409).json({ error: "user with this email already exists" });
   }
 
   const newUser = {
@@ -260,10 +230,11 @@ app.post("/api/auth/register", async (req, res) => {
     first_name: first_name.trim(),
     last_name: last_name.trim(),
     password: await hashPassword(password),
+    role: role || "user",
+    blocked: false,
   };
 
   users.push(newUser);
-
   return res.status(201).json(sanitizeUser(newUser));
 });
 
@@ -272,22 +243,6 @@ app.post("/api/auth/register", async (req, res) => {
  * /api/auth/login:
  *   post:
  *     summary: Login by email and password
- *     tags: [Auth]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/LoginRequest'
- *     responses:
- *       200:
- *         description: Login success
- *       400:
- *         description: Invalid payload
- *       401:
- *         description: Invalid credentials
- *       404:
- *         description: User not found
  */
 app.post("/api/auth/login", async (req, res) => {
   const { email, password } = req.body;
@@ -299,6 +254,9 @@ app.post("/api/auth/login", async (req, res) => {
   const user = findUserByEmail(email);
   if (!user) {
     return res.status(404).json({ error: "user not found" });
+  }
+  if (user.blocked) {
+    return res.status(403).json({ error: "user is blocked" });
   }
 
   const isAuthenticated = await verifyPassword(password, user.password);
@@ -315,53 +273,9 @@ app.post("/api/auth/login", async (req, res) => {
 
 /**
  * @swagger
- * /api/auth/me:
- *   get:
- *     summary: Get current user by JWT token
- *     tags: [Auth]
- *     parameters:
- *       - in: header
- *         name: Authorization
- *         required: true
- *         schema:
- *           type: string
- *           example: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
- *     responses:
- *       200:
- *         description: Current user
- *       401:
- *         description: Invalid or missing token
- *       404:
- *         description: User not found
- */
-app.get("/api/auth/me", authMiddleware, (req, res) => {
-  const user = users.find((currentUser) => currentUser.id === req.user.sub);
-  if (!user) {
-    return res.status(404).json({ error: "user not found" });
-  }
-
-  return res.status(200).json(sanitizeUser(user));
-});
-
-/**
- * @swagger
  * /api/auth/refresh:
  *   post:
  *     summary: Refresh access and refresh tokens
- *     tags: [Auth]
- *     parameters:
- *       - in: header
- *         name: x-refresh-token
- *         required: true
- *         schema:
- *           type: string
- *     responses:
- *       200:
- *         description: New token pair
- *       400:
- *         description: Refresh token is required
- *       401:
- *         description: Invalid or expired refresh token
  */
 app.post("/api/auth/refresh", (req, res) => {
   const refreshToken = req.headers["x-refresh-token"];
@@ -369,17 +283,17 @@ app.post("/api/auth/refresh", (req, res) => {
   if (!refreshToken || typeof refreshToken !== "string") {
     return res.status(400).json({ error: "refresh token header is required" });
   }
-
   if (!refreshTokens.has(refreshToken)) {
     return res.status(401).json({ error: "invalid refresh token" });
   }
 
   try {
     const payload = jwt.verify(refreshToken, refreshSecret);
-    const user = users.find((currentUser) => currentUser.id === payload.sub);
+    const user = findUserById(payload.sub);
 
-    if (!user) {
-      return res.status(401).json({ error: "user not found" });
+    if (!user || user.blocked) {
+      refreshTokens.delete(refreshToken);
+      return res.status(401).json({ error: "user is blocked or not found" });
     }
 
     refreshTokens.delete(refreshToken);
@@ -400,30 +314,93 @@ app.post("/api/auth/refresh", (req, res) => {
 
 /**
  * @swagger
+ * /api/auth/me:
+ *   get:
+ *     summary: Get current user
+ */
+app.get("/api/auth/me", authMiddleware, (req, res) => {
+  const user = findUserById(req.user.sub);
+  if (!user) {
+    return res.status(404).json({ error: "user not found" });
+  }
+
+  return res.status(200).json(sanitizeUser(user));
+});
+
+/**
+ * @swagger
+ * /api/users:
+ *   get:
+ *     summary: Get users list
+ */
+app.get("/api/users", authMiddleware, roleMiddleware(["admin"]), (req, res) => {
+  return res.status(200).json(users.map(sanitizeUser));
+});
+
+/**
+ * @swagger
+ * /api/users/{id}:
+ *   get:
+ *     summary: Get user by id
+ */
+app.get("/api/users/:id", authMiddleware, roleMiddleware(["admin"]), (req, res) => {
+  const user = findUserById(req.params.id);
+  if (!user) {
+    return res.status(404).json({ error: "user not found" });
+  }
+
+  return res.status(200).json(sanitizeUser(user));
+});
+
+app.put("/api/users/:id", authMiddleware, roleMiddleware(["admin"]), (req, res) => {
+  const user = findUserById(req.params.id);
+  if (!user) {
+    return res.status(404).json({ error: "user not found" });
+  }
+
+  const validationError = validateUserUpdatePayload(req.body);
+  if (validationError) {
+    return res.status(400).json({ error: validationError });
+  }
+
+  const duplicate = users.find(
+    (currentUser) =>
+      currentUser.id !== user.id &&
+      currentUser.email.toLowerCase() === req.body.email.trim().toLowerCase()
+  );
+  if (duplicate) {
+    return res.status(409).json({ error: "user with this email already exists" });
+  }
+
+  user.email = req.body.email.trim();
+  user.first_name = req.body.first_name.trim();
+  user.last_name = req.body.last_name.trim();
+  user.role = req.body.role;
+  user.blocked = req.body.blocked;
+
+  return res.status(200).json(sanitizeUser(user));
+});
+
+app.delete("/api/users/:id", authMiddleware, roleMiddleware(["admin"]), (req, res) => {
+  const user = findUserById(req.params.id);
+  if (!user) {
+    return res.status(404).json({ error: "user not found" });
+  }
+
+  user.blocked = true;
+  return res.status(200).json(sanitizeUser(user));
+});
+
+/**
+ * @swagger
  * /api/products:
  *   post:
  *     summary: Create product
- *     tags: [Products]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/ProductRequest'
- *     responses:
- *       201:
- *         description: Product created
- *       400:
- *         description: Invalid payload
  *   get:
  *     summary: Get all products
- *     tags: [Products]
- *     responses:
- *       200:
- *         description: Products list
  */
 app.route("/api/products")
-  .post((req, res) => {
+  .post(authMiddleware, roleMiddleware(["seller", "admin"]), (req, res) => {
     const validationError = validateProductPayload(req.body);
     if (validationError) {
       return res.status(400).json({ error: validationError });
@@ -436,13 +413,13 @@ app.route("/api/products")
       category: category.trim(),
       description: description.trim(),
       price: parsePrice(price),
+      created_by: req.user.sub,
     };
 
     products.push(newProduct);
-
     return res.status(201).json(newProduct);
   })
-  .get((req, res) => {
+  .get(authMiddleware, roleMiddleware(["user", "seller", "admin"]), (req, res) => {
     return res.status(200).json(products);
   });
 
@@ -451,57 +428,13 @@ app.route("/api/products")
  * /api/products/{id}:
  *   get:
  *     summary: Get product by id
- *     tags: [Products]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: string
- *     responses:
- *       200:
- *         description: Product found
- *       404:
- *         description: Product not found
  *   put:
  *     summary: Update product by id
- *     tags: [Products]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: string
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/ProductRequest'
- *     responses:
- *       200:
- *         description: Product updated
- *       400:
- *         description: Invalid payload
- *       404:
- *         description: Product not found
  *   delete:
  *     summary: Delete product by id
- *     tags: [Products]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: string
- *     responses:
- *       200:
- *         description: Product deleted
- *       404:
- *         description: Product not found
  */
 app.route("/api/products/:id")
-  .get(authMiddleware, (req, res) => {
+  .get(authMiddleware, roleMiddleware(["user", "seller", "admin"]), (req, res) => {
     const product = findProductById(req.params.id);
     if (!product) {
       return res.status(404).json({ error: "product not found" });
@@ -509,7 +442,7 @@ app.route("/api/products/:id")
 
     return res.status(200).json(product);
   })
-  .put(authMiddleware, (req, res) => {
+  .put(authMiddleware, roleMiddleware(["seller", "admin"]), (req, res) => {
     const product = findProductById(req.params.id);
     if (!product) {
       return res.status(404).json({ error: "product not found" });
@@ -527,7 +460,7 @@ app.route("/api/products/:id")
 
     return res.status(200).json(product);
   })
-  .delete(authMiddleware, (req, res) => {
+  .delete(authMiddleware, roleMiddleware(["admin"]), (req, res) => {
     const productIndex = products.findIndex((product) => product.id === req.params.id);
     if (productIndex === -1) {
       return res.status(404).json({ error: "product not found" });

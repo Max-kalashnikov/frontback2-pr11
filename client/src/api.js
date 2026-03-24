@@ -41,10 +41,10 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    const isUnauthorized = error.response?.status === 401;
+    const status = error.response?.status;
     const isRefreshRequest = originalRequest?.url?.includes("/auth/refresh");
 
-    if (!isUnauthorized || !originalRequest || originalRequest._retry || isRefreshRequest) {
+    if (status !== 401 || !originalRequest || originalRequest._retry || isRefreshRequest) {
       return Promise.reject(error);
     }
 
@@ -61,14 +61,12 @@ api.interceptors.response.use(
         "/api/auth/refresh",
         {},
         {
-          headers: {
-            "x-refresh-token": refreshToken,
-          },
+          headers: { "x-refresh-token": refreshToken },
         }
       );
 
-      const { accessToken, refreshToken: newRefreshToken } = response.data;
-      saveTokens(accessToken, newRefreshToken);
+      const { accessToken, refreshToken: nextRefreshToken } = response.data;
+      saveTokens(accessToken, nextRefreshToken);
       originalRequest.headers.Authorization = `Bearer ${accessToken}`;
 
       return api(originalRequest);
@@ -116,5 +114,25 @@ export async function updateProduct(id, payload) {
 
 export async function deleteProduct(id) {
   const response = await api.delete(`/products/${id}`);
+  return response.data;
+}
+
+export async function getUsers() {
+  const response = await api.get("/users");
+  return response.data;
+}
+
+export async function getUserById(id) {
+  const response = await api.get(`/users/${id}`);
+  return response.data;
+}
+
+export async function updateUser(id, payload) {
+  const response = await api.put(`/users/${id}`, payload);
+  return response.data;
+}
+
+export async function blockUser(id) {
+  const response = await api.delete(`/users/${id}`);
   return response.data;
 }

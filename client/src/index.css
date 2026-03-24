@@ -26,7 +26,8 @@ a {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -163,7 +164,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   border: 1px solid rgba(19, 34, 56, 0.12);
   border-radius: 16px;
@@ -173,7 +175,8 @@ textarea {
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   outline: 2px solid rgba(17, 131, 145, 0.2);
   border-color: #118391;
 }
@@ -240,6 +243,32 @@ textarea:focus {
 .error-text,
 .success-text {
   margin: 0;
+}
+
+.user-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  border: 1px solid rgba(19, 34, 56, 0.08);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.85);
+  padding: 1rem;
+  text-align: left;
+}
+
+.user-row-active {
+  border-color: #118391;
+  background: rgba(17, 131, 145, 0.08);
+}
+
+.checkbox-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.checkbox-row input {
+  width: auto;
 }
 
 .hint-text {
